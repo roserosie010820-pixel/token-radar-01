@@ -110,6 +110,7 @@ export interface BoardRow {
     age_days: number | null;
   };
   farm_steps: string[];
+  risk_flags: string[];
 }
 
 /** The dashboard's compact view of one row, with farm plans generated in the page. */
@@ -129,6 +130,7 @@ export interface RadarRow {
   maturity_multiplier: number;
   chain_multiplier: number;
   chain_count: number;
+  risk_flags: string[];
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -239,6 +241,39 @@ export interface BoardSummary {
   live_size: number;
 }
 
+/** The data gaps a board row carries, as short flags the dashboard shows instead of hiding. */
+export function riskFlags(row: SnapshotProtocol, floorUsd: number): string[] {
+  const flags: string[] = [];
+  if (row.change_7d === null) flags.push('增长未知');
+  if (row.listed_at === null) flags.push('年龄未知');
+  if (row.chains.length <= 1) flags.push('单链');
+  if (row.tvl_usd < floorUsd * 1.2) flags.push('近 floor 线');
+  return flags;
+}
+
+/** How many rows carry each gap, across the whole board. */
+export interface RiskSummary {
+  missingGrowth: number;
+  missingAge: number;
+  singleChain: number;
+  nearFloor: number;
+}
+
+/** Count the gaps across the board's rows, from the flags each row already carries. */
+export function riskSummary(rows: { risk_flags: string[] }[]): RiskSummary {
+  let missingGrowth = 0;
+  let missingAge = 0;
+  let singleChain = 0;
+  let nearFloor = 0;
+  for (const row of rows) {
+    if (row.risk_flags.includes('增长未知')) missingGrowth += 1;
+    if (row.risk_flags.includes('年龄未知')) missingAge += 1;
+    if (row.risk_flags.includes('单链')) singleChain += 1;
+    if (row.risk_flags.includes('近 floor 线')) nearFloor += 1;
+  }
+  return { missingGrowth, missingAge, singleChain, nearFloor };
+}
+
 /** The protocols the board ranks, strongest first, with ranks 1..n. */
 export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): BoardRow[] {
   const index = bySlug(snapshot.protocols);
@@ -286,6 +321,7 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       age_days: s.age,
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
+    risk_flags: riskFlags(s.p, snapshot.floor_usd),
   }));
 }
 
@@ -443,6 +479,7 @@ export function radarRow(row: BoardRow): RadarRow {
     maturity_multiplier: row.model.maturity_multiplier,
     chain_multiplier: row.model.chain_multiplier,
     chain_count: row.model.chain_count,
+    risk_flags: row.risk_flags,
   };
 }
 

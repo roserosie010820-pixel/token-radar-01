@@ -8,6 +8,9 @@
   if (!DATA) return;
   var app = document.getElementById('board');
   var state = { q: '', category: 'all', chain: 'all', tab: 'pre-token', sort: 'implied', dir: -1, selected: null };
+  var comparePicked = [];
+  var categoryView = null;
+  var sandboxWeights = { base: DATA.model.base_multiple, growth: DATA.model.growth_weight, maturity: DATA.model.maturity_range, chain: DATA.model.chain_step };
 
   var usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
   function fmtUsd(n) {
@@ -136,6 +139,220 @@
     ].map(stepText);
   }
 
+  // Compare: pick up to three protocols side by side; the pick survives a refresh.
+  function compareRows() {
+    return comparePicked.map(function (slug) {
+      return DATA.rows.filter(function (r) { return r.slug === slug; })[0];
+    }).filter(function (r) { return !!r; });
+  }
+  function toggleCompare(slug) {
+    var at = comparePicked.indexOf(slug);
+    if (at >= 0) comparePicked.splice(at, 1);
+    else if (comparePicked.length < 3) comparePicked.push(slug);
+    writeHash();
+    render();
+  }
+  function farmFirstAction(row) {
+    var first = farmSteps(row)[0] || '';
+    var cut = first.indexOf(' Cost: ');
+    return cut >= 0 ? first.slice(0, cut) : first;
+  }
+  function farmThirdAction(row) {
+    var steps = farmSteps(row);
+    var third = steps.length > 2 ? steps[2] : '';
+    var cut = third.indexOf(' Cost: ');
+    return cut >= 0 ? third.slice(0, cut) : third;
+  }
+  function comparePanel() {
+    var picked = compareRows();
+    if (picked.length < 2) return null;
+    var fields = [
+      { label: 'TVL', value: function (r) { return fmtUsd(r.tvl_usd); } },
+      { label: '7d growth', value: function (r) { return fmtPct(r.change_7d); } },
+      { label: 'Age', value: function (r) { return fmtAge(r.age_days); } },
+      { label: 'Chains', value: function (r) { return String(r.chains ? r.chains.length : 0) + ' (' + (r.chains || []).join(', ') + ')'; } },
+      { label: 'Category', value: function (r) { return r.category || 'Other'; } },
+      { label: 'Growth multiplier', value: function (r) { return String(r.growth_multiplier); } },
+      { label: 'Maturity multiplier', value: function (r) { return String(r.maturity_multiplier); } },
+      { label: 'Chain multiplier', value: function (r) { return String(r.chain_multiplier); } },
+      { label: 'Implied value', value: function (r) { return fmtUsd(r.implied_value_usd); } },
+      { label: 'Farm step 1', value: function (r) { return farmFirstAction(r); } },
+      { label: 'Farm step 3 (weekly)', value: function (r) { return farmThirdAction(r); } },
+    ];
+    var head = el('tr', null, el('th', { scope: 'col', text: 'Compare' }), picked.map(function (r) { return el('th', { scope: 'col', text: r.name }); }));
+    var body = el('tbody');
+    fields.forEach(function (f) {
+      body.appendChild(el('tr', null, el('th', { scope: 'row', text: f.label }), picked.map(function (r) { return el('td', { text: f.value(r) }); })));
+    });
+    return el('section', { class: 'panel compare', id: 'compare-panel' },
+      el('div', { class: 'compare-head' },
+        el('h2', { text: 'Side by side: ' + picked.map(function (r) { return r.name; }).join(' vs ') }),
+        el('button', { class: 'button', type: 'button', text: 'Clear compare', onclick: function () { comparePicked = []; writeHash(); render(); } })
+      ),
+      el('div', { class: 'table-wrap' }, el('table', null, el('thead', null, head), body))
+    );
+  }
+
+  // Model sandbox: four sliders, 0.5x-2x the published weights, recompute the top 10 as a what-if.
+  function sandboxScore(row, weights) {
+    var m = DATA.model;
+    var clampedChange = row.change_7d === null || row.change_7d === undefined ? 0 : row.change_7d;
+    if (clampedChange < m.growth_floor) clampedChange = m.growth_floor;
+    if (clampedChange > m.growth_cap) clampedChange = m.growth_cap;
+    var growthFactor = 1 + (clampedChange / 100) * weights.growth;
+    var ageDays = row.age_days === null || row.age_days === undefined ? m.unknown_age_days : row.age_days;
+    var cappedAge = ageDays < 0 ? 0 : (ageDays > m.maturity_days ? m.maturity_days : ageDays);
+    var maturityFactor = m.maturity_floor + (cappedAge / m.maturity_days) * weights.maturity;
+    var chainCount = row.chains ? row.chains.length : 0;
+    var extraChains = chainCount - 1;
+    if (extraChains < 0) extraChains = 0;
+    if (extraChains > m.chain_cap) extraChains = m.chain_cap;
+    var chainFactor = 1 + weights.chain * extraChains;
+    var seed = row.tvl_usd * weights.base;
+    var scored = seed * growthFactor * maturityFactor * chainFactor;
+    var rounded = Math.round(scored);
+    return rounded < 1 ? 1 : rounded;
+  }
+  function sandboxTop10() {
+    var scored = DATA.rows.map(function (r) { return { row: r, whatIf: sandboxScore(r, sandboxWeights) }; });
+    scored.sort(function (a, b) { return b.whatIf - a.whatIf || (a.row.slug < b.row.slug ? -1 : 1); });
+    return scored.slice(0, 10).map(function (entry, i) {
+      var official = entry.row.rank;
+      var whatIfRank = i + 1;
+      var move = whatIfRank < official ? '▲' : (whatIfRank > official ? '▼' : '—');
+      return el('div', { class: 'sandbox-row' },
+        el('span', { class: 'num', text: String(whatIfRank) }),
+        el('b', { text: entry.row.name }),
+        el('span', { class: 'num', text: fmtUsd(entry.whatIf) }),
+        el('span', { class: 'sandbox-move', text: move + ' from #' + official })
+      );
+    });
+  }
+  function sandboxPanel() {
+    var list = el('div', { class: 'sandbox-list' });
+    function refreshList() {
+      list.textContent = '';
+      sandboxTop10().forEach(function (node) { list.appendChild(node); });
+    }
+    function slider(label, key, step) {
+      var current = sandboxWeights[key];
+      var lo = current * 0.5;
+      var hi = current * 2;
+      var value = el('output', { text: String(current) });
+      var input = el('input', { type: 'range', min: String(lo), max: String(hi), step: String(step), value: String(current), 'aria-label': label });
+      input.addEventListener('input', function () {
+        sandboxWeights[key] = parseFloat(input.value);
+        value.textContent = input.value;
+        refreshList();
+      });
+      return el('label', { class: 'sandbox-slider' }, el('span', { text: label }), input, value);
+    }
+    refreshList();
+    return el('section', { class: 'panel sandbox' },
+      el('h2', { text: 'Model sandbox: try the weights' }),
+      el('p', { class: 'sub', text: 'Move a slider to recompute the top 10 as a what-if. The board itself keeps the published radar-2 weights; nothing here writes back.' }),
+      el('div', { class: 'sandbox-sliders' },
+        slider('Base multiple', 'base', 0.005),
+        slider('Growth weight', 'growth', 0.01),
+        slider('Maturity range', 'maturity', 0.01),
+        slider('Chain step', 'chain', 0.005)
+      ),
+      el('h3', { text: 'What-if top 10' }),
+      list
+    );
+  }
+
+  // Top movers: fastest growers, steepest fallers, newest listings; three cuts the table hides.
+  function moversSection() {
+    var growers = DATA.rows.filter(function (r) { return r.change_7d !== null && r.change_7d !== undefined; })
+      .sort(function (a, b) { return b.change_7d - a.change_7d || (a.slug < b.slug ? -1 : 1); })
+      .slice(0, 8)
+      .map(function (r) { return { label: r.name, value: r.change_7d, display: fmtPct(r.change_7d) }; });
+    var fallers = DATA.rows.filter(function (r) { return r.change_7d !== null && r.change_7d !== undefined; })
+      .sort(function (a, b) { return a.change_7d - b.change_7d || (a.slug < b.slug ? -1 : 1); })
+      .slice(0, 5)
+      .map(function (r) { return { label: r.name, value: -r.change_7d, display: fmtPct(r.change_7d) }; });
+    var newest = DATA.rows.filter(function (r) { return r.age_days !== null && r.age_days !== undefined; })
+      .sort(function (a, b) { return a.age_days - b.age_days || (a.slug < b.slug ? -1 : 1); })
+      .slice(0, 5)
+      .map(function (r) { return { label: r.name, value: r.age_days, display: fmtAge(r.age_days) }; });
+    return el('section', { class: 'charts movers' },
+      el('div', { class: 'chart panel' },
+        el('h3', { text: 'Fastest growers, 7d (top 8)' }),
+        el('p', { class: 'sub', text: 'Growth is one factor in the model, not the ranking.' }),
+        el('div', { html: barChart('Fastest growers', growers) })
+      ),
+      el('div', { class: 'chart panel' },
+        el('h3', { text: 'Steepest fallers, 7d (top 5)' }),
+        el('p', { class: 'sub', text: 'Falls cut the growth multiplier; the board still ranks by implied value.' }),
+        el('div', { html: barChart('Steepest fallers', fallers) })
+      ),
+      el('div', { class: 'chart panel' },
+        el('h3', { text: 'Newest on the board (top 5)' }),
+        el('p', { class: 'sub', text: 'Newest by listing date, not by value.' }),
+        el('div', { html: barChart('Newest on the board', newest) })
+      )
+    );
+  }
+
+  // Category deep-dive: one category, whole, with its own stats and bar.
+  function openCategory(cat) {
+    categoryView = cat;
+    writeHash();
+    render();
+  }
+  function categoryChartClick(e, cats) {
+    var target = e.target;
+    if (!target) return;
+    var name = null;
+    if (target.tagName === 'text' && target.getAttribute('class') === 'chart-label') name = target.textContent;
+    else if (target.tagName === 'rect') {
+      var y = parseFloat(target.getAttribute('y') || '0');
+      var idx = Math.round((y - 8) / 26);
+      if (cats[idx]) name = cats[idx].label;
+    }
+    if (name) openCategory(name);
+  }
+  function categoryDeepDive(cat) {
+    var members = DATA.rows.filter(function (r) { return (r.category || 'Other') === cat; })
+      .sort(function (a, b) { return b.implied_value_usd - a.implied_value_usd || (a.slug < b.slug ? -1 : 1); });
+    var tvlTotal = 0;
+    var impliedTotal = 0;
+    members.forEach(function (r) { tvlTotal += r.tvl_usd; impliedTotal += r.implied_value_usd; });
+    var avgImplied = members.length > 0 ? Math.round(impliedTotal / members.length) : 0;
+    var topNames = members.slice(0, 3).map(function (r) { return r.name; }).join(', ');
+    var barItems = members.slice(0, 8).map(function (r) { return { label: r.name, value: r.implied_value_usd, display: fmtUsd(r.implied_value_usd) }; });
+    var otherCats = {};
+    DATA.rows.forEach(function (r) { var c = r.category || 'Other'; if (c !== cat) otherCats[c] = (otherCats[c] || 0) + r.tvl_usd; });
+    var tvlPeers = Object.keys(otherCats).map(function (c) { return { label: c, value: otherCats[c], display: fmtUsd(otherCats[c]) }; })
+      .sort(function (a, b) { return b.value - a.value || (a.label < b.label ? -1 : 1); }).slice(0, 5);
+    tvlPeers.unshift({ label: cat + ' (this)', value: tvlTotal, display: fmtUsd(tvlTotal) });
+    return el('section', { class: 'panel deepdive' },
+      el('div', { class: 'deepdive-head' },
+        el('div', null,
+          el('h2', { text: cat + ' (' + members.length + ' protocols)' }),
+          el('p', { class: 'sub', text: 'Total TVL ' + fmtUsd(tvlTotal) + ' · average implied ' + fmtUsd(avgImplied) + ' · leaders: ' + topNames })
+        ),
+        el('button', { class: 'button', type: 'button', text: 'Back to board', onclick: function () { categoryView = null; writeHash(); render(); } })
+      ),
+      el('div', { class: 'deepdive-bar' }, el('h3', { text: 'By implied value (top 8)' }), el('div', { html: barChart(cat + ' by implied value', barItems) })),
+      el('div', { class: 'deepdive-bar' }, el('h3', { text: 'TVL against the largest other categories' }), el('div', { html: barChart(cat + ' TVL against peers', tvlPeers) })),
+      el('div', { class: 'table-wrap' },
+        el('table', null,
+          el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Rank' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: 'Implied value' }))),
+          el('tbody', null, members.map(function (r) {
+            return el('tr', { onclick: function () { openDetail(r.slug); } },
+              el('td', { class: 'num', text: String(r.rank) }),
+              el('td', null, el('b', { text: r.name })),
+              el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
+              el('td', { class: 'num', text: fmtUsd(r.implied_value_usd) })
+            );
+          }))
+        )
+      )
+    );
+  }
+
   function readHash() {
     var hash = window.location.hash.replace(/^#/, '');
     if (!hash) return;
@@ -144,6 +361,8 @@
     if (params.get('p')) state.selected = params.get('p');
     if (params.get('category')) state.category = params.get('category');
     if (params.get('chain')) state.chain = params.get('chain');
+    if (params.get('compare')) comparePicked = params.get('compare').split(',').filter(function (s) { return !!s; }).slice(0, 3);
+    if (params.get('category-view')) categoryView = params.get('category-view');
   }
   function writeHash() {
     var params = new URLSearchParams();
@@ -151,6 +370,8 @@
     if (state.category !== 'all') params.set('category', state.category);
     if (state.chain !== 'all') params.set('chain', state.chain);
     if (state.selected) params.set('p', state.selected);
+    if (comparePicked.length > 0) params.set('compare', comparePicked.join(','));
+    if (categoryView) params.set('category-view', categoryView);
     var next = params.toString();
     if (next) window.history.replaceState(null, '', '#' + next);
     else window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -193,6 +414,8 @@
   }
 
   function lede() {
+    var missingGrowth = DATA.rows.filter(function (r) { return r.change_7d === null; }).length;
+    var missingAge = DATA.rows.filter(function (r) { return r.age_days === null; }).length;
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: DATA.board_size + ' pre-token protocols, ranked by implied value' }),
@@ -203,7 +426,8 @@
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
         el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Eligible beyond watchlist' }), el('b', { text: String(DATA.early_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) }))
+        el('div', { class: 'fact' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Data coverage' }), el('b', { text: missingGrowth + ' growth unknown, ' + missingAge + ' age unknown' }))
       )
     );
   }
@@ -227,11 +451,13 @@
     chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(); render(); });
     var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; render(); } });
     var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; render(); } });
+    var compareBtn = el('button', { class: 'button', type: 'button', text: 'Compare (' + comparePicked.length + ')', onclick: function () { var panel = document.getElementById('compare-panel'); if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
     return el('div', { class: 'controls' },
       el('div', { class: 'field' }, el('label', { for: 'q', text: 'Search' }), search),
       el('div', { class: 'field' }, el('label', { for: 'category', text: 'Category' }), select),
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
+      el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Compare' }), compareBtn),
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
   }
@@ -265,6 +491,7 @@
         onclick: function () { openDetail(r.slug); },
         onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(r.slug); } }
       },
+        el('td', null, el('input', { type: 'checkbox', 'aria-label': 'Compare ' + r.name, checked: comparePicked.indexOf(r.slug) >= 0 ? 'checked' : null, onclick: function (e) { e.stopPropagation(); toggleCompare(r.slug); }, onkeydown: function (e) { e.stopPropagation(); } })),
         el('td', { class: 'num', text: String(r.rank) }),
         el('td', null, el('div', { class: 'name' },
           el('b', { text: r.name }),
@@ -286,6 +513,7 @@
         el('table', null,
           el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Select a row for its model and farm plan.' }),
           el('thead', null, el('tr', null,
+            el('th', { scope: 'col', text: 'Compare' }),
             sortHeader('implied', 'Rank'),
             sortHeader('name', 'Protocol'),
             sortHeader('tvl', 'TVL'),
@@ -364,7 +592,7 @@
       .map(function (r) { return { label: r.name, value: r.tvl_usd, display: fmtUsd(r.tvl_usd) }; });
     return el('section', { class: 'charts' },
       el('div', { class: 'chart panel' }, el('h3', { text: 'Protocols by chain (top 8)' }), el('div', { html: barChart('Protocols by chain', chains) })),
-      el('div', { class: 'chart panel' }, el('h3', { text: 'Protocols by category (top 8)' }), el('div', { html: barChart('Protocols by category', cats) })),
+      el('div', { class: 'chart panel cat-chart', onclick: function (e) { categoryChartClick(e, cats); } }, el('h3', { text: 'Protocols by category (top 8)' }), el('div', { html: barChart('Protocols by category', cats) })),
       el('div', { class: 'chart panel' }, el('h3', { text: 'TVL leaders (top 10)' }), el('div', { html: barChart('TVL leaders', tvl) }))
     );
   }
@@ -391,6 +619,9 @@
       ),
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: function () { dialog.close(); } })
     ));
+    if (row.risk_flags && row.risk_flags.length > 0) {
+      dialog.appendChild(el('div', { class: 'risk-flags' }, row.risk_flags.map(function (f) { return el('span', { class: 'risk-flag', text: f }); })));
+    }
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value' }),
       el('div', { class: 'equation' },
@@ -436,8 +667,13 @@
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
     if (state.tab === 'pre-token') {
+      var panel = comparePanel();
+      if (panel) shell.appendChild(panel);
       shell.appendChild(modelPanel());
-      shell.appendChild(chartsSection());
+      shell.appendChild(sandboxPanel());
+      if (categoryView) shell.appendChild(categoryDeepDive(categoryView));
+      else shell.appendChild(chartsSection());
+      shell.appendChild(moversSection());
     }
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
