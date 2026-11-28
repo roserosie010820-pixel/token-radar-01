@@ -4,7 +4,7 @@
   var DATA = window.RADAR;
   if (!DATA) return;
   var app = document.getElementById('board');
-  var state = { q: '', category: 'all', chain: 'all', tab: 'pre-token', sort: 'farm', dir: -1, selected: null };
+  var state = { q: '', category: 'all', chain: 'all', tab: 'pre-token', sort: 'like', dir: -1, selected: null };
   var comparePicked = [];
   var categoryView = null;
   var sandboxWeights = { base: DATA.model.base_multiple, growth: DATA.model.growth_weight, maturity: DATA.model.maturity_range, chain: DATA.model.chain_step };
@@ -157,6 +157,7 @@
     var picked = compareRows();
     if (picked.length < 2) return null;
     var fields = [
+      { label: 'Likelihood', value: function (r) { return r.farm_first.likelihood + ' · ' + likeParts(r); } },
       { label: 'TVL', value: function (r) { return fmtUsd(r.tvl_usd); } },
       { label: '7d growth', value: function (r) { return fmtPct(r.change_7d); } },
       { label: 'Age', value: function (r) { return fmtAge(r.age_days); } },
@@ -291,12 +292,7 @@
     var moved = list.map(function (r) {
       return { row: r, tvl: tvlRank[r.slug], diff: tvlRank[r.slug] - r.rank };
     }).sort(function (a, b) { return Math.abs(b.diff) - Math.abs(a.diff) || (a.row.slug < b.row.slug ? -1 : 1); }).slice(0, 8);
-    if (moved.length < 2) {
-      return el('section', { class: 'panel diff' },
-        el('h2', { text: 'Where implied value disagrees with TVL' + suffix }),
-        el('p', { class: 'sub', text: 'This filter holds fewer than 2 protocols, so there is nothing to compare.' })
-      );
-    }
+    if (moved.length < 2) return null;
     var items = moved.map(function (m) {
       var arrow = m.diff > 0 ? '▲ +' : (m.diff < 0 ? '▼ −' : '± ');
       var barClass = m.diff > 0 ? 'up' : (m.diff < 0 ? 'down' : '');
@@ -400,19 +396,22 @@
       else if (key === 'tvl') { av = a.tvl_usd; bv = b.tvl_usd; }
       else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
+      else if (key === 'like') { av = a.farm_first.likelihood; bv = b.farm_first.likelihood; }
       else if (key === 'farm') { av = a.farm_first_score; bv = b.farm_first_score; }
       else { av = a.implied_value_usd; bv = b.implied_value_usd; }
       if (av < bv) return -state.dir;
       if (av > bv) return state.dir;
       if (key === 'farm' && a.implied_value_usd !== b.implied_value_usd) return b.implied_value_usd - a.implied_value_usd;
+      if (key === 'like' && a.farm_first_score !== b.farm_first_score) return b.farm_first_score - a.farm_first_score;
       return a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0;
     });
   }
 
-  function farmSort(l){return l.sort(function(a,b){return b.farm_first_score-a.farm_first_score||b.implied_value_usd-a.implied_value_usd||(a.slug<b.slug?-1:1);});}
+  function likeSort(l){return l.sort(function(a,b){return b.farm_first.likelihood-a.farm_first.likelihood||b.farm_first_score-a.farm_first_score||(a.slug<b.slug?-1:1);});}
   function strongest(f){return f.value>=f.likelihood&&f.value>=f.efficiency?['value','Big']:f.likelihood>=f.efficiency?['likelihood','Likely']:['efficiency','Cheap'];}
+  function likeParts(r){var a=r.age_days==null?365:r.age_days,c=r.change_7d==null?0:r.change_7d,n=r.chains?r.chains.length:0;return 'Maturity '+(Math.min(a,1095)/1095*100).toFixed(1)+' · Growth '+((Math.min(120,Math.max(-60,c))+60)/180*100).toFixed(1)+' · Footprint '+(Math.min(n,5)/5*100).toFixed(1);}
   function filterName(){return state.category!=='all'?state.category:state.chain!=='all'?state.chain:null;}
-  function vle(f){return 'V'+f.value+' L'+f.likelihood+' E'+f.efficiency;}
+  function vle(f){return 'S'+f.value+' L'+f.likelihood+' E'+f.efficiency;}
   function tierBadge(t) { return el('span', { class: 'tier tier-' + t.toLowerCase(), text: t }); }
   function openKeys(e, slug) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(slug); } }
 
@@ -421,20 +420,19 @@
       el('div', { class: 'brand' }, el('span', { class: 'mark' }), el('span', { class: 'brand-name', text: 'Token Radar' })),
       el('div', { class: 'top-meta' },
         el('span', { text: 'Snapshot ' + DATA.as_of }),
-        el('span', { text: 'DefiLlama protocol index' }),
+        el('span', { text: 'DefiLlama https://api.llama.fi/protocols · fetched 2026-11-14 01:18 UTC' }),
         el('span', { text: DATA.model_version + ' model' })
       )
     );
   }
 
   function lede() {
-    var f=farmSort(DATA.rows.slice()),top=f[0],ri=5,r6=f[ri],b=0,fname=filterName(),best=fname&&farmSort(rows())[0];
-    f.slice(0,5).forEach(function(r){if(r.farm_first.likelihood<r6.farm_first.likelihood)b++;});
-    var why=r6.name+': value #'+r6.rank+' (not TVL), farm #'+(ri+1)+' — likelihood '+r6.farm_first.likelihood+' beats '+b+' of the top 5.';
+    var l=likeSort(DATA.rows.slice()),top=l[0],fname=filterName(),best=fname&&likeSort(rows())[0];
+    var why='$50 each, $50 at risk. Small, not big: value rank #54-#84, TVL $12-27M, farm 41-46 Med. Likelihood is not a farm score.';
     return el('section', { class: 'lede' },
       el('div', null,
-        el('h1', { text: 'Farm ' + top.name + ' first' }),
-        el('p', { text: 'Farm-first scores ' + DATA.board_size + ' pre-token protocols on value, likelihood and efficiency — not just size. ' + top.name + ' scores ' + top.farm_first_score + '/100 (' + top.farm_first_tier + '). Implied value is a model, not a promise.' })
+        el('h1', { text: 'Most likely to launch' }),
+        el('p', { text: 'Likelihood scores ' + DATA.board_size + ' pre-token protocols on age, 7d growth and chains: how soon a token could come, not how big. ' + top.name + ' leads at ' + top.farm_first.likelihood + '/100.' })
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist' }), el('b', { text: DATA.watchlist_covered + ' / ' + DATA.watchlist_size })),
@@ -442,34 +440,30 @@
         el('div', { class: 'fact' }, el('span', { text: 'Beyond watchlist' }), el('b', { text: String(DATA.early_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Live set aside' }), el('b', { text: String(DATA.live_size) }))
       ),
-      state.tab==='pre-token'?(fname&&best?el('p',{class:'reason',onclick:function(){openDetail(best.slug);}},'Best in '+fname+': '+best.name+', '+best.farm_first_score+' '+best.farm_first_tier):el('p',{class:'reason',text:why})):null
+      state.tab==='pre-token'?(fname&&best?el('p',{class:'reason',onclick:function(){openDetail(best.slug);}},'Best in '+fname+': '+best.name+', L'+best.farm_first.likelihood):el('p',{class:'reason',text:why})):null
     );
   }
 
-  function farmRow(r, i, riser) {
-    var mv=r.rank-(i+1),s=strongest(r.farm_first),mvTxt=riser?'value #'+r.rank+' → #'+(i+1):(mv===0?'—':(mv>0?'▲':'▼')+Math.abs(mv));
+  function farmRow(r, i) {
+    var mv=r.rank-(i+1),s=strongest(r.farm_first),mvTxt=(mv===0?'—':(mv>0?'▲':'▼')+Math.abs(mv));
     return el('div', { class: 'farm5-row', tabindex: '0',
       onclick: function () { openDetail(r.slug); },
       onkeydown: function (e) { openKeys(e, r.slug); } },
       el('span', { class: 'num', text: String(i + 1) }),
       el('b', { text: r.name }),
       el('span', { class: 'num', text: vle(r.farm_first) }),
-      el('span', { class: riser?'riser-move':'sub', text: riser?mvTxt:s[1]+' '+mvTxt }),
+      el('span', { class: 'sub', text: s[1]+' '+mvTxt }),
       el('span', { class: 'num', text: r.farm_first_score + '/100' }),
       tierBadge(r.farm_first_tier),
       el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
     );
   }
   function farmFiveSection() {
-    var f=farmSort(DATA.rows.slice());
+    var f=likeSort(DATA.rows.slice());
     return el('section', { class: 'panel diff farm5' },
-      el('h2',{html:'Farm these 5 first <span class="sub"> · All 178 · ignores filters</span>'}),
-      el('div', { class: 'farm5-list' }, f.slice(0,5).map(function (r, i) { return farmRow(r, i); })),
-      el('div', { class: 'farm5-risers' },
-        el('h3', { text: 'Promoted by farm-first' }),
-        f.slice(5, 7).map(function (r, j) { return farmRow(r, 5 + j, 1); })
-      ),
-      el('p', { class: 'sub legend', text: 'V value · L likelihood · E efficiency · ▲ places above value rank · ▼ places below' })
+      el('h2',{html:'Top 3 by likelihood <span class="sub"> · All 178 · ignores filters</span>'}),
+      el('div', { class: 'farm5-list' }, f.slice(0,3).map(function (r, i) { return farmRow(r, i); })),
+      el('p', { class: 'sub legend', text: 'S size · L likelihood · E efficiency · ▲ places above value rank · ▼ places below' })
     );
   }
 
@@ -534,6 +528,7 @@
       },
         el('td', null, el('input', { type: 'checkbox', 'aria-label': 'Compare ' + r.name, checked: comparePicked.indexOf(r.slug) >= 0 ? 'checked' : null, onclick: function (e) { e.stopPropagation(); toggleCompare(r.slug); }, onkeydown: function (e) { e.stopPropagation(); } })),
         el('td', { class: 'num', text: String(r.rank) }),
+        el('td', { class: 'num', text: String(r.farm_first.likelihood) }),
         el('td', { class: 'ff' }, el('b', { class: 'num', text: String(r.farm_first_score) }), tierBadge(r.farm_first_tier)),
         el('td', null, el('div', { class: 'name' },
           el('b', { text: r.name }),
@@ -553,10 +548,11 @@
     return el('div', { class: 'panel' },
       el('div', { class: 'table-wrap' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Sorted by Farm-first score. Value rank = rank by implied value. Select a row for its model and farm plan.' }),
+          el('caption', { class: 'sub', text: 'Sorted by likelihood. Value rank = rank by implied value. Select a row for its model and farm plan.' }),
           el('thead', null, el('tr', null,
             el('th', { scope: 'col', text: 'Compare' }),
             el('th', { scope: 'col', text: 'Value rank' }),
+            sortHeader('like', 'L'),
             sortHeader('farm', 'Farm first'),
             sortHeader('name', 'Protocol'),
             sortHeader('tvl', 'TVL'),
@@ -603,9 +599,9 @@
         'implied = round( tvl_usd x ' + m.base_multiple + ' x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + ' + m.chain_step + ' x min(max(chains - 1, 0), ' + m.chain_cap + ')) )'
       ),
       el('div', { class: 'formula' },
-        'farm_first = round( 0.5 x value + 0.3 x likelihood + 0.2 x efficiency )'
+        'farm_first = round( 0.5 x size + 0.3 x likelihood + 0.2 x efficiency )'
       ),
-      el('p', { class: 'sub', text: 'Farm-first: value is log10(implied) scaled 0–100 across the board; likelihood averages maturity (age, capped at 3 years), growth (7d change, clamped −60 to 120) and footprint (chains, capped at 5); efficiency is log10(implied / capital) scaled 0–100, capital $50–$250 by TVL. Tier: 70+ High, 40–69 Med, below 40 Low. The table sorts by this score by default; rank still follows implied value.' }),
+      el('p', { class: 'sub', text: 'Farm-first: size is log10(implied) scaled 0–100 across the board; likelihood averages maturity (age, capped at 3 years), growth (7d change, clamped −60 to 120) and footprint (chains, capped at 5); efficiency is log10(implied / capital) scaled 0–100, capital $50–$250 by TVL. Tier: 70+ High, 40–69 Med, below 40 Low. The table sorts by likelihood by default; rank still follows implied value.' }),
       el('p', { class: 'sub', text: 'TVL and 7d growth come from the snapshot. Age is the time since first listing, i.e. time with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Chains: one scores 1.00, five or more 1.20. The board is every eligible pre-token protocol; live-token ones are set aside.' })
     );
   }
@@ -663,21 +659,22 @@
       el('button', { class: 'close', type: 'button', 'aria-label': 'Close details', text: 'Close', onclick: function () { dialog.close(); } })
     ));
     if (row.risk_flags && row.risk_flags.length > 0) {
-      dialog.appendChild(el('div', { class: 'risk-flags' }, row.risk_flags.map(function (f) { return el('span', { class: 'risk-flag', text: f }); })));
+      dialog.appendChild(el('div', { class: 'risk-flags' }, row.risk_flags.map(function (f) { return el('span', { class: 'risk-flag', text: f === '近 floor 线' ? 'Below $60M TVL' : f }); })));
     }
     var ff = row.farm_first;
     var st = strongest(ff);
     var verb = {High:'Farm first',Med:'Worth a position',Low:'Not a priority'}[row.farm_first_tier];
-    var strong = 'Strongest part: '+st[0]+' ('+ff[st[0]]+'/100'+(st[0]==='value'?', implied '+fmtUsd(row.implied_value_usd)+', rank #'+row.rank+' of 178':'')+')';
+    var strong = 'Strongest part: '+(st[0]==='value'?'size':st[0])+' ('+ff[st[0]]+'/100'+(st[0]==='value'?', implied '+fmtUsd(row.implied_value_usd)+', rank #'+row.rank+' of 178':'')+')';
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Farm-first score' }),
       el('p',{html:'<b>'+verb+': '+row.farm_first_score+'/100 · '+row.farm_first_tier+'</b> — '+strong+'.'}),
       el('div', { class: 'decomp' },
-        el('div', { class: 'decomp-row' }, el('span', { text: 'Value' }), el('div', { class: 'bar' }, el('i', { style: 'width:' + Math.max(3, ff.value) + '%' })), el('b', { class: 'num', text: String(ff.value) })),
+        el('div', { class: 'decomp-row' }, el('span', { text: 'Size' }), el('div', { class: 'bar' }, el('i', { style: 'width:' + Math.max(3, ff.value) + '%' })), el('b', { class: 'num', text: String(ff.value) })),
         el('div', { class: 'decomp-row' }, el('span', { text: 'Likelihood' }), el('div', { class: 'bar' }, el('i', { style: 'width:' + Math.max(3, ff.likelihood) + '%' })), el('b', { class: 'num', text: String(ff.likelihood) })),
         el('div', { class: 'decomp-row' }, el('span', { text: 'Efficiency (per dollar)' }), el('div', { class: 'bar' }, el('i', { style: 'width:' + Math.max(3, ff.efficiency) + '%' })), el('b', { class: 'num', text: String(ff.efficiency) }))
       ),
-      el('p', { class: 'sub', text: 'Value and efficiency scale across all 178 rows; likelihood uses this row\u2019s own figures.' })
+      el('p', { class: 'sub', text: 'Likelihood: ' + likeParts(row) }),
+      el('p', { class: 'sub', text: 'Size and efficiency scale across all 178 rows; likelihood uses this row\u2019s own figures.' })
     ));
     dialog.appendChild(el('section', { class: 'detail-section' },
       el('h3', { text: 'Implied value' }),
@@ -725,13 +722,14 @@
       hero.appendChild(lede());
       hero.appendChild(farmFiveSection());
       shell.appendChild(hero);
-      shell.appendChild(rankDiffSection());
     } else {
       shell.appendChild(lede());
     }
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
     if (state.tab === 'pre-token') {
+      var d = rankDiffSection();
+      if (d) shell.appendChild(d);
       var panel = comparePanel();
       if (panel) shell.appendChild(panel);
       shell.appendChild(modelPanel());
