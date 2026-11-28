@@ -239,7 +239,7 @@
     refreshList();
     return el('section', { class: 'panel sandbox' },
       el('h2', { text: 'Model sandbox: try the weights' }),
-      el('p', { class: 'sub', text: 'Move a slider to recompute the top 10 as a what-if. The board itself keeps the published radar-2 weights; nothing here writes back.' }),
+      el('p', { class: 'sub', text: 'What-if only: the board keeps the published radar-2 weights.' }),
       el('div', { class: 'sandbox-sliders' },
         slider('Base multiple', 'base', 0.005),
         slider('Growth weight', 'growth', 0.01),
@@ -272,12 +272,11 @@
       ),
       el('div', { class: 'chart panel' },
         el('h3', { text: 'Steepest fallers, 7d (top 5)' }),
-        el('p', { class: 'sub', text: 'Falls cut the growth multiplier; the board still ranks by implied value.' }),
+        el('p', { class: 'sub', text: 'Falls cut the growth multiplier.' }),
         el('div', { html: barChart('Steepest fallers', fallers) })
       ),
       el('div', { class: 'chart panel' },
         el('h3', { text: 'Newest on the board (top 5)' }),
-        el('p', { class: 'sub', text: 'Newest by listing date, not by value.' }),
         el('div', { html: barChart('Newest on the board', newest) })
       )
     );
@@ -411,11 +410,9 @@
   }
 
   function farmSort(l){return l.sort(function(a,b){return b.farm_first_score-a.farm_first_score||b.implied_value_usd-a.implied_value_usd||(a.slug<b.slug?-1:1);});}
-  function farmTop5() { return farmSort(DATA.rows.slice()).slice(0, 5); }
   function strongest(f){return f.value>=f.likelihood&&f.value>=f.efficiency?['value','Big']:f.likelihood>=f.efficiency?['likelihood','Likely']:['efficiency','Cheap'];}
   function filterName(){return state.category!=='all'?state.category:state.chain!=='all'?state.chain:null;}
-  function lv(v){return '▁▂▃▄▅▆▇█'[v*.07+.5|0];}
-  function vle(f){return 'V'+lv(f.value)+' L'+lv(f.likelihood)+' E'+lv(f.efficiency);}
+  function vle(f){return 'V'+f.value+' L'+f.likelihood+' E'+f.efficiency;}
   function tierBadge(t) { return el('span', { class: 'tier tier-' + t.toLowerCase(), text: t }); }
   function openKeys(e, slug) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(slug); } }
 
@@ -431,43 +428,48 @@
   }
 
   function lede() {
-    var missingGrowth = DATA.rows.filter(function (r) { return r.change_7d === null; }).length;
-    var missingAge = DATA.rows.filter(function (r) { return r.age_days === null; }).length;
-    var top = farmTop5()[0];
+    var f=farmSort(DATA.rows.slice()),top=f[0],ri=5,r6=f[ri],b=0,fname=filterName(),best=fname&&farmSort(rows())[0];
+    f.slice(0,5).forEach(function(r){if(r.farm_first.likelihood<r6.farm_first.likelihood)b++;});
+    var why=r6.name+': value #'+r6.rank+' (not TVL), farm #'+(ri+1)+' — likelihood '+r6.farm_first.likelihood+' beats '+b+' of the top 5.';
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: 'Farm ' + top.name + ' first' }),
-        el('p', { text: 'Farm-first scores all ' + DATA.board_size + ' pre-token protocols on value, likelihood and efficiency (cost) — not just size. ' + top.name + ' scores ' + top.farm_first_score + '/100 (' + top.farm_first_tier + '). Implied value is a model, not a promise.' })
+        el('p', { text: 'Farm-first scores ' + DATA.board_size + ' pre-token protocols on value, likelihood and efficiency — not just size. ' + top.name + ' scores ' + top.farm_first_score + '/100 (' + top.farm_first_tier + '). Implied value is a model, not a promise.' })
       ),
       el('div', { class: 'facts' },
         el('div', { class: 'fact' }, el('span', { text: 'Watchlist' }), el('b', { text: DATA.watchlist_covered + ' / ' + DATA.watchlist_size })),
         el('div', { class: 'fact' }, el('span', { text: 'Rows scored' }), el('b', { text: String(DATA.board_size) })),
         el('div', { class: 'fact' }, el('span', { text: 'Beyond watchlist' }), el('b', { text: String(DATA.early_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Live set aside' }), el('b', { text: String(DATA.live_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Coverage' }), el('b', { text: missingGrowth + ' growth unknown, ' + missingAge + ' age unknown' }))
-      )
+        el('div', { class: 'fact' }, el('span', { text: 'Live set aside' }), el('b', { text: String(DATA.live_size) }))
+      ),
+      state.tab==='pre-token'?(fname&&best?el('p',{class:'reason',onclick:function(){openDetail(best.slug);}},'Best in '+fname+': '+best.name+', '+best.farm_first_score+' '+best.farm_first_tier):el('p',{class:'reason',text:why})):null
     );
   }
 
+  function farmRow(r, i, riser) {
+    var mv=r.rank-(i+1),s=strongest(r.farm_first),mvTxt=riser?'value #'+r.rank+' → #'+(i+1):(mv===0?'—':(mv>0?'▲':'▼')+Math.abs(mv));
+    return el('div', { class: 'farm5-row', tabindex: '0',
+      onclick: function () { openDetail(r.slug); },
+      onkeydown: function (e) { openKeys(e, r.slug); } },
+      el('span', { class: 'num', text: String(i + 1) }),
+      el('b', { text: r.name }),
+      el('span', { class: 'num', text: vle(r.farm_first) }),
+      el('span', { class: riser?'riser-move':'sub', text: riser?mvTxt:s[1]+' '+mvTxt }),
+      el('span', { class: 'num', text: r.farm_first_score + '/100' }),
+      tierBadge(r.farm_first_tier),
+      el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
+    );
+  }
   function farmFiveSection() {
-    var fname=filterName(),best=fname&&farmSort(rows())[0];
+    var f=farmSort(DATA.rows.slice());
     return el('section', { class: 'panel diff farm5' },
       el('h2',{html:'Farm these 5 first <span class="sub"> · All 178 · ignores filters</span>'}),
-      el('div', { class: 'farm5-list' }, farmTop5().map(function (r, i) {
-        var mv=r.rank-(i+1),s=strongest(r.farm_first),mvTxt=mv===0?'—':(mv>0?'▲':'▼')+Math.abs(mv);
-        return el('div', { class: 'farm5-row', tabindex: '0',
-          onclick: function () { openDetail(r.slug); },
-          onkeydown: function (e) { openKeys(e, r.slug); } },
-          el('span', { class: 'num', text: String(i + 1) }),
-          el('b', { text: r.name }),
-          el('span', { class: 'num', text: vle(r.farm_first) }),
-          el('span', { class: 'sub', text: s[1] + ' ' + mvTxt }),
-          el('span', { class: 'num', text: r.farm_first_score + '/100' }),
-          tierBadge(r.farm_first_tier),
-          el('span', { class: 'num', text: fmtUsd(r.implied_value_usd) })
-        );
-      })),
-      best?el('p',{class:'sub',onclick:function(){openDetail(best.slug);}},'Best in '+fname+': '+best.name+', '+best.farm_first_score+' '+best.farm_first_tier):null
+      el('div', { class: 'farm5-list' }, f.slice(0,5).map(function (r, i) { return farmRow(r, i); })),
+      el('div', { class: 'farm5-risers' },
+        el('h3', { text: 'Promoted by farm-first' }),
+        f.slice(5, 7).map(function (r, j) { return farmRow(r, 5 + j, 1); })
+      ),
+      el('p', { class: 'sub legend', text: 'V value · L likelihood · E efficiency · ▲ places above value rank · ▼ places below' })
     );
   }
 
@@ -582,9 +584,9 @@
       ));
     });
     return el('div', { class: 'panel' },
-      el('div', { class: 'table-wrap' },
+      el('div', { class: 'table-wrap live' },
         el('table', null,
-          el('caption', { class: 'sub', text: 'Token live: these protocols already trade, so their market cap is a fact, not a model. They are set aside from the pre-token ranking.' }),
+          el('caption', { class: 'sub', text: 'Already trading: market cap is a fact, not a model.' }),
           el('thead', null, el('tr', null, el('th', { scope: 'col', text: 'Status' }), el('th', { scope: 'col', text: 'Protocol' }), el('th', { scope: 'col', text: 'TVL' }), el('th', { scope: 'col', text: '7d' }), el('th', { scope: 'col', text: 'Market cap' }), el('th', { scope: 'col', text: 'Token' }))),
           tbody
         )
@@ -596,15 +598,15 @@
     var m = DATA.model;
     return el('section', { class: 'panel model' },
       el('h2', { text: 'How implied value is computed' }),
-      el('p', { class: 'sub', text: 'Every row is scored by one function of the snapshot figures. No protocol name is special-cased, and no row is hand-picked.' }),
+      el('p', { class: 'sub', text: 'One function scores every row from the snapshot figures. No name is special-cased, no row hand-picked.' }),
       el('div', { class: 'formula' },
         'implied = round( tvl_usd x ' + m.base_multiple + ' x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x (' + m.maturity_floor + ' + min(age_days, ' + m.maturity_days + ') / ' + m.maturity_days + ' x ' + m.maturity_range + ') x (1 + ' + m.chain_step + ' x min(max(chains - 1, 0), ' + m.chain_cap + ')) )'
       ),
       el('div', { class: 'formula' },
         'farm_first = round( 0.5 x value + 0.3 x likelihood + 0.2 x efficiency )'
       ),
-      el('p', { class: 'sub', text: 'Farm-first: value is log10(implied) scaled 0–100 across the board; likelihood averages maturity (age, capped at 3 years), growth (7d change, clamped −60 to 120) and footprint (chains, capped at 5); efficiency is log10(implied / capital) scaled 0–100, capital $250 / $150 / $100 / $50 by TVL. Tier: 70+ High, 40–69 Med, below 40 Low. The table sorts by this score by default; rank still follows implied value.' }),
-      el('p', { class: 'sub', text: 'TVL and seven-day growth come from the snapshot. Age is the time since the protocol was first listed, the best record of how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Chains counts the chains a protocol runs on: one chain scores 1.00, five or more score 1.20. The board is every eligible pre-token protocol, watchlist and beyond, and the live-token protocols are set aside with their market caps shown.' })
+      el('p', { class: 'sub', text: 'Farm-first: value is log10(implied) scaled 0–100 across the board; likelihood averages maturity (age, capped at 3 years), growth (7d change, clamped −60 to 120) and footprint (chains, capped at 5); efficiency is log10(implied / capital) scaled 0–100, capital $50–$250 by TVL. Tier: 70+ High, 40–69 Med, below 40 Low. The table sorts by this score by default; rank still follows implied value.' }),
+      el('p', { class: 'sub', text: 'TVL and 7d growth come from the snapshot. Age is the time since first listing, i.e. time with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Chains: one scores 1.00, five or more 1.20. The board is every eligible pre-token protocol; live-token ones are set aside.' })
     );
   }
 
@@ -684,10 +686,6 @@
         el('div', null, el('span', { text: 'Seven-day growth' }), el('b', { class: 'num', text: fmtPct(row.change_7d) })),
         el('div', null, el('span', { text: 'Age with no token' }), el('b', { class: 'num', text: fmtAge(row.age_days) })),
         el('div', { class: 'chains-row' }, el('span', { text: 'Chains' }), el('b', { class: 'num', text: String(row.chains ? row.chains.length : 0) + ' (' + (row.chains || []).join(', ') + ')' })),
-        el('div', null, el('span', { text: 'Growth multiplier' }), el('b', { class: 'num', text: String(row.growth_multiplier) })),
-        el('div', null, el('span', { text: 'Maturity multiplier' }), el('b', { class: 'num', text: String(row.maturity_multiplier) })),
-        el('div', null, el('span', { text: 'Chain multiplier' }), el('b', { class: 'num', text: String(row.chain_multiplier) })),
-        el('div', null, el('span', { text: 'Chain count' }), el('b', { class: 'num', text: String(row.chain_count) })),
         el('div', null, el('span', { text: 'Implied value' }), el('b', { class: 'num', text: fmtUsd(row.implied_value_usd) }))
       ),
       el('div', { class: 'decomp' },
