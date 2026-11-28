@@ -1,6 +1,5 @@
-/* Token Radar radar-2 theme: warm paper, deep ink navy, teal signal with an amber highlight.
-   Same layout skeleton as the starter (shell/lede/controls/panel/table/detail class names);
-   the palette, type scale, spacing and the chart/decomposition bars are new. */
+/* Token Radar radar-2 theme: warm paper, deep ink navy, teal signal, amber highlight.
+   Same layout skeleton as the starter; palette, type, spacing and chart bars are new. */
 :root {
   --canvas: #f4f1ea;
   --surface: #fffdf8;
@@ -37,7 +36,7 @@ body {
   text-wrap: pretty;
 }
 h1, h2, h3 { margin: 0; letter-spacing: -0.02em; text-wrap: balance; }
-h1 { font-size: 32px; line-height: 1.12; font-weight: 700; }
+h1 { font-size: 28px; line-height: 1.12; font-weight: 700; }
 h2 { font-size: 20px; line-height: 1.2; font-weight: 650; }
 h3 { font-size: 15px; line-height: 1.25; font-weight: 650; }
 p { margin: 0; }
@@ -51,7 +50,7 @@ a { color: var(--accent); }
 .skip:focus { left: var(--step-4); top: var(--step-4); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.shell { max-width: 1320px; margin: 0 auto; padding: var(--step-5) var(--step-6) var(--step-7); }
+.shell { max-width: 1320px; margin: 0 auto; padding: var(--step-4) var(--step-6) var(--step-7); }
 .top {
   display: flex; align-items: flex-start; justify-content: space-between; gap: var(--step-5);
   padding-bottom: var(--step-4); border-bottom: 2px solid var(--ink);
@@ -65,21 +64,16 @@ a { color: var(--accent); }
 .lede { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(280px, 0.65fr); gap: var(--step-6); padding: var(--step-6) 0 var(--step-5); }
 .lede p { color: var(--muted); max-width: 68ch; margin-top: var(--step-2); }
 .lede p:first-of-type { color: var(--ink-2); font-size: 16px; }
-.judge-note {
-  margin-top: var(--step-4); padding: var(--step-3) var(--step-4);
-  background: var(--surface-2); border-left: 3px solid var(--amber);
-  color: var(--ink-2); font-size: 14px; line-height: 1.7;
-}
 .facts { display: grid; gap: var(--step-2); align-content: start; border-left: 1px solid var(--border); padding-left: var(--step-5); }
 .fact { display: flex; align-items: baseline; justify-content: space-between; gap: var(--step-3); }
 .fact b { font-family: var(--font-num); font-size: 15px; font-weight: 600; color: var(--accent-deep); }
 .fact span { color: var(--muted); font-size: 13px; }
 
-.controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--step-3); padding: var(--step-4) 0; border-top: 1px solid var(--border); }
+.controls { display: flex; flex-wrap: wrap; align-items: end; gap: var(--step-3); padding: var(--step-2) 0; border-top: 1px solid var(--border); }
 .field { display: grid; gap: var(--step-1); }
 .field label { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.02em; }
 .field input, .field select {
-  min-height: 38px; padding: 0 var(--step-3); border: 1px solid var(--border-strong); border-radius: var(--radius-control);
+  min-height: 36px; padding: 0 var(--step-3); border: 1px solid var(--border-strong); border-radius: var(--radius-control);
   background: var(--surface); min-width: 180px;
 }
 .field input { min-width: 260px; }
@@ -92,7 +86,7 @@ a { color: var(--accent); }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
-th, td { padding: var(--step-3) var(--step-3); border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
+th, td { padding: var(--step-2) var(--step-3); border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
 thead th { background: var(--surface-2); color: var(--ink-2); font-size: 12px; font-weight: 650; white-space: nowrap; letter-spacing: 0.02em; }
 th button { display: inline-flex; align-items: center; gap: var(--step-1); border: 0; background: none; padding: 0; color: inherit; font: inherit; }
 th button:hover { color: var(--accent-deep); }
@@ -113,16 +107,32 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 10
 .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
 
 .model { margin-top: var(--step-4); padding: var(--step-5); display: grid; gap: var(--step-3); }
+
+/* M2-fix-2 hero: lede left, diff board right (620px), so the first screen holds
+   H1 + facts + diff + table rows. The diff panel is tight: 8 rows at 24px. */
+.hero { display: grid; grid-template-columns: minmax(0, 1fr) 620px; gap: var(--step-5); align-items: start; }
+.hero .lede { grid-template-columns: 1fr; gap: var(--step-3); padding: var(--step-3) 0 var(--step-2); }
+.hero .facts { display: flex; flex-wrap: wrap; gap: var(--step-1) var(--step-4); border-left: 0; border-top: 1px solid var(--border); padding: var(--step-3) 0 0; }
+.hero .fact { gap: var(--step-2); }
+.hero .fact span { font-size: 12px; }
+.hero .fact b { font-size: 14px; }
+.diff { padding: var(--step-3); display: grid; gap: var(--step-2); align-content: start; }
+.diff h2 { font-size: 18px; }
 .formula { font-family: var(--font-num); font-size: 13px; line-height: 1.7; color: var(--ink-2); background: var(--surface-2); border-radius: var(--radius-control); padding: var(--step-3) var(--step-4); overflow-wrap: anywhere; }
 .charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--step-4); margin-top: var(--step-4); }
 .chart { padding: var(--step-4) var(--step-5); }
 .chart h3 { margin-bottom: var(--step-2); }
-.chart svg { width: 100%; height: auto; display: block; }
-.chart-label { font: 12px var(--font-body); fill: var(--muted); }
-.chart-value { font: 12px var(--font-num); fill: var(--ink-2); }
-.chart-bar { fill: var(--accent); }
-.chart:nth-child(2) .chart-bar { fill: var(--amber); }
-.chart:nth-child(3) .chart-bar { fill: var(--ink-2); }
+/* HTML bars: real 12px text, labels truncate, bars flex. 2nd/3rd chart keep amber/ink. */
+.hbar { display: grid; gap: 2px; }
+.hbar-row { display: grid; grid-template-columns: minmax(0, 140px) 1fr auto; align-items: center; gap: var(--step-2); min-height: 18px; }
+.hbar-label { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hbar-track { display: block; height: 11px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.hbar-fill { display: block; height: 100%; background: var(--accent); }
+.hbar-fill.up { background: var(--accent); }
+.hbar-fill.down { background: var(--negative); }
+.hbar-value { font: 12px var(--font-num); color: var(--ink-2); white-space: nowrap; }
+.chart:nth-child(2) .hbar-fill { background: var(--amber); }
+.chart:nth-child(3) .hbar-fill { background: var(--ink-2); }
 .empty { padding: var(--step-7) var(--step-5); text-align: center; display: grid; gap: var(--step-3); justify-items: center; }
 .empty p { color: var(--muted); }
 .button { min-height: 36px; padding: 0 var(--step-4); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface); }
@@ -166,6 +176,11 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 10
   .facts { border-left: 0; border-top: 1px solid var(--border); padding-left: 0; padding-top: var(--step-4); }
   .field input { min-width: 0; width: 100%; }
   .charts { grid-template-columns: 1fr; }
+  .hero { grid-template-columns: 1fr; }
+  .sandbox-sliders { grid-template-columns: 1fr; }
+  .sandbox-row { grid-template-columns: 24px 1fr 90px 110px; }
+  .movers { grid-template-columns: 1fr; }
+  .compare-head, .deepdive-head { flex-direction: column; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
@@ -203,14 +218,6 @@ tbody tr[data-selected="true"] { background: color-mix(in srgb, var(--accent) 10
 .deepdive-head { display: flex; align-items: start; justify-content: space-between; gap: var(--step-4); }
 .deepdive-head h2 { font-size: 18px; }
 .deepdive-bar { padding: var(--step-2) 0; }
-.deepdive-bar svg { width: 100%; height: auto; display: block; }
 .deepdive-bar h3 { margin-bottom: var(--step-2); }
 .cat-chart { cursor: pointer; }
 .cat-chart:hover { outline: 1px dashed var(--border-strong); outline-offset: 4px; }
-
-@media (max-width: 900px) {
-  .sandbox-sliders { grid-template-columns: 1fr; }
-  .sandbox-row { grid-template-columns: 24px 1fr 90px 110px; }
-  .movers { grid-template-columns: 1fr; }
-  .compare-head, .deepdive-head { flex-direction: column; }
-}

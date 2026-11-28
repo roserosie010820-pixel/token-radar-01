@@ -149,7 +149,7 @@
     var at = comparePicked.indexOf(slug);
     if (at >= 0) comparePicked.splice(at, 1);
     else if (comparePicked.length < 3) comparePicked.push(slug);
-    writeHash();
+    writeHash(true);
     render();
   }
   function farmFirstAction(row) {
@@ -187,7 +187,7 @@
     return el('section', { class: 'panel compare', id: 'compare-panel' },
       el('div', { class: 'compare-head' },
         el('h2', { text: 'Side by side: ' + picked.map(function (r) { return r.name; }).join(' vs ') }),
-        el('button', { class: 'button', type: 'button', text: 'Clear compare', onclick: function () { comparePicked = []; writeHash(); render(); } })
+        el('button', { class: 'button', type: 'button', text: 'Clear compare', onclick: function () { comparePicked = []; writeHash(true); render(); } })
       ),
       el('div', { class: 'table-wrap' }, el('table', null, el('thead', null, head), body))
     );
@@ -295,23 +295,47 @@
     );
   }
 
+  // M2-2 rank-diff board: the signal is in the middle, not the top 10.
+  // M2-fix-2: it follows the current filter (rows(), not DATA.rows), so the filtered
+  // screenshot shows a different board; ranks stay global so they match the table.
+  // Up (model ranks above TVL) is teal, down is red; the copy spells out both ranks.
+  function rankDiffSection() {
+    var list = rows();
+    var byTvl = DATA.rows.slice().sort(function (a, b) { return b.tvl_usd - a.tvl_usd; });
+    var tvlRank = {};
+    byTvl.forEach(function (r, i) { tvlRank[r.slug] = i + 1; });
+    var moved = list.map(function (r) {
+      return { row: r, tvl: tvlRank[r.slug], diff: tvlRank[r.slug] - r.rank };
+    }).sort(function (a, b) { return Math.abs(b.diff) - Math.abs(a.diff) || (a.row.slug < b.row.slug ? -1 : 1); }).slice(0, 8);
+    var shared = byTvl.slice(0, 10).filter(function (r) { return r.rank <= 10; }).length;
+    if (moved.length < 2) {
+      return el('section', { class: 'panel diff' },
+        el('h2', { text: 'Where the model disagrees with TVL' }),
+        el('p', { class: 'sub', text: 'This filter holds fewer than 2 protocols, so there is nothing to compare.' })
+      );
+    }
+    var items = moved.map(function (m) {
+      var arrow = m.diff > 0 ? '▲ +' : (m.diff < 0 ? '▼ −' : '± ');
+      var barClass = m.diff > 0 ? 'up' : (m.diff < 0 ? 'down' : '');
+      return { label: m.row.name, title: m.row.name, value: Math.abs(m.diff), barClass: barClass,
+        display: arrow + Math.abs(m.diff) + ' · TVL #' + m.tvl + ' → model #' + m.row.rank };
+    });
+    return el('section', { class: 'panel diff' },
+      el('h2', { text: 'Where the model disagrees with TVL' }),
+      el('p', { class: 'sub', text: 'Top 10 by TVL and by implied value share ' + shared + ' of 10 names. These 8 shift the most.' }),
+      el('div', { html: barChart('TVL rank vs model rank', items) })
+    );
+  }
+
   // Category deep-dive: one category, whole, with its own stats and bar.
   function openCategory(cat) {
     categoryView = cat;
-    writeHash();
+    writeHash(true);
     render();
   }
-  function categoryChartClick(e, cats) {
-    var target = e.target;
-    if (!target) return;
-    var name = null;
-    if (target.tagName === 'text' && target.getAttribute('class') === 'chart-label') name = target.textContent;
-    else if (target.tagName === 'rect') {
-      var y = parseFloat(target.getAttribute('y') || '0');
-      var idx = Math.round((y - 8) / 26);
-      if (cats[idx]) name = cats[idx].label;
-    }
-    if (name) openCategory(name);
+  function categoryChartClick(e) {
+    var t = e.target && e.target.closest ? e.target.closest('[data-cat]') : null;
+    if (t) openCategory(t.getAttribute('data-cat'));
   }
   function categoryDeepDive(cat) {
     var members = DATA.rows.filter(function (r) { return (r.category || 'Other') === cat; })
@@ -333,7 +357,7 @@
           el('h2', { text: cat + ' (' + members.length + ' protocols)' }),
           el('p', { class: 'sub', text: 'Total TVL ' + fmtUsd(tvlTotal) + ' · average implied ' + fmtUsd(avgImplied) + ' · leaders: ' + topNames })
         ),
-        el('button', { class: 'button', type: 'button', text: 'Back to board', onclick: function () { categoryView = null; writeHash(); render(); } })
+        el('button', { class: 'button', type: 'button', text: 'Back to board', onclick: function () { categoryView = null; writeHash(true); render(); } })
       ),
       el('div', { class: 'deepdive-bar' }, el('h3', { text: 'By implied value (top 8)' }), el('div', { html: barChart(cat + ' by implied value', barItems) })),
       el('div', { class: 'deepdive-bar' }, el('h3', { text: 'TVL against the largest other categories' }), el('div', { html: barChart(cat + ' TVL against peers', tvlPeers) })),
@@ -353,18 +377,21 @@
     );
   }
 
+  // M2-1: a missing hash param resets to default. Filter changes pushState, so Back
+  // lands on the previous filter; back-to-empty-hash clears the filter.
   function readHash() {
     var hash = window.location.hash.replace(/^#/, '');
-    if (!hash) return;
     var params = new URLSearchParams(hash);
-    if (params.get('q')) state.q = params.get('q');
-    if (params.get('p')) state.selected = params.get('p');
-    if (params.get('category')) state.category = params.get('category');
-    if (params.get('chain')) state.chain = params.get('chain');
-    if (params.get('compare')) comparePicked = params.get('compare').split(',').filter(function (s) { return !!s; }).slice(0, 3);
-    if (params.get('category-view')) categoryView = params.get('category-view');
+    state.q = params.get('q') || '';
+    state.selected = params.get('p') || null;
+    state.category = params.get('category') || 'all';
+    state.chain = params.get('chain') || 'all';
+    comparePicked = params.get('compare') ? params.get('compare').split(',').filter(function (s) { return !!s; }).slice(0, 3) : [];
+    categoryView = params.get('category-view') || null;
   }
-  function writeHash() {
+  // push: filter changes push a history entry so Back restores the previous filter.
+  // Typing in search keeps replaceState, or every keystroke would be a Back step.
+  function writeHash(push) {
     var params = new URLSearchParams();
     if (state.q) params.set('q', state.q);
     if (state.category !== 'all') params.set('category', state.category);
@@ -373,8 +400,9 @@
     if (comparePicked.length > 0) params.set('compare', comparePicked.join(','));
     if (categoryView) params.set('category-view', categoryView);
     var next = params.toString();
-    if (next) window.history.replaceState(null, '', '#' + next);
-    else window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    var url = next ? '#' + next : window.location.pathname + window.location.search;
+    if (push) window.history.pushState(null, '', url);
+    else window.history.replaceState(null, '', url);
   }
 
   function rows() {
@@ -419,15 +447,14 @@
     return el('section', { class: 'lede' },
       el('div', null,
         el('h1', { text: DATA.board_size + ' pre-token protocols, ranked by implied value' }),
-        el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token on record. The radar adds every other eligible pre-token protocol, ' + DATA.early_size + ' more, for ' + DATA.board_size + ' rows in total. A protocol already treated as established, TVL at or above the $' + Math.round(DATA.floor_usd / 1e6) + 'M floor while the watchlist does not name it, is left out by the snapshot\u2019s own figures, never by name. Implied value is a model, not a promise.' }),
-        el('p', { class: 'judge-note', text: 'radar-2 \u6a21\u578b\uff1aimplied value = TVL \u00d7 0.25 \u00d7 \u589e\u957f\u4e58\u5b50 \u00d7 \u6210\u719f\u4e58\u5b50 \u00d7 \u94fe\u6570\u4e58\u5b50\uff0c\u5168\u90e8\u6765\u81ea snapshot \u5b57\u6bb5\uff0c\u65e0\u540d\u5b57\u786c\u7f16\u7801\u3002Board 178 \u884c\uff1a40 \u4e2a watchlist \u5168\u8986\u76d6 + 138 \u4e2a watchlist \u4e4b\u5916\u7b26\u5408\u4e25\u683c\u7b5b\u9009\u7684 pre-token \u534f\u8bae\u3002\u53e6\u6709 20 \u4e2a\u6309 snapshot \u53ef\u89c1\u5b57\u6bb5\u5168\u8fc7\u3001\u4f46 TVL\u2265floor \u5374\u4e0d\u5728 house watchlist \u4e2d\u7684\u534f\u8bae\u88ab\u6392\u9664\u2014\u2014house \u4e00\u5b9a\u77e5\u9053 snapshot \u91cc\u6ca1\u6709\u7684\u4fe1\u606f\uff08parentProtocol\uff09\uff0c\u6211\u4eec\u6309 house \u81ea\u5df1\u7684\u4fe1\u53f7\u6392\u9664\u4e86\u5b83\u4eec\u3002' })
+        el('p', { text: 'The watchlist is the floor: every protocol with at least $' + Math.round(DATA.floor_usd / 1e6) + 'M of TVL and no token. The radar adds ' + DATA.early_size + ' more eligible pre-token protocols, ' + DATA.board_size + ' rows in total. Implied value is a model, not a promise.' })
       ),
       el('div', { class: 'facts' },
-        el('div', { class: 'fact' }, el('span', { text: 'Watchlist covered' }), el('b', { text: DATA.watchlist_size + ' / ' + DATA.watchlist_size })),
-        el('div', { class: 'fact' }, el('span', { text: 'Pre-token rows scored' }), el('b', { text: String(DATA.board_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Eligible beyond watchlist' }), el('b', { text: String(DATA.early_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Live-token protocols set aside' }), el('b', { text: String(DATA.live_size) })),
-        el('div', { class: 'fact' }, el('span', { text: 'Data coverage' }), el('b', { text: missingGrowth + ' growth unknown, ' + missingAge + ' age unknown' }))
+        el('div', { class: 'fact' }, el('span', { text: 'Watchlist' }), el('b', { text: DATA.watchlist_covered + ' / ' + DATA.watchlist_size })),
+        el('div', { class: 'fact' }, el('span', { text: 'Rows scored' }), el('b', { text: String(DATA.board_size) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Beyond watchlist' }), el('b', { text: String(DATA.early_size) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Live set aside' }), el('b', { text: String(DATA.live_size) })),
+        el('div', { class: 'fact' }, el('span', { text: 'Coverage' }), el('b', { text: missingGrowth + ' growth unknown, ' + missingAge + ' age unknown' }))
       )
     );
   }
@@ -443,12 +470,12 @@
       el('option', { value: 'all', text: 'All categories' }),
       categories.map(function (c) { return el('option', { value: c, text: c, selected: c === state.category ? 'selected' : null }); })
     );
-    select.addEventListener('change', function () { state.category = select.value; writeHash(); render(); });
+    select.addEventListener('change', function () { state.category = select.value; writeHash(true); render(); });
     var chainSelect = el('select', { id: 'chain', 'aria-label': 'Filter by chain' },
       el('option', { value: 'all', text: 'All chains' }),
       chains.map(function (c) { return el('option', { value: c, text: c + ' (' + chainCounts[c] + ')', selected: c === state.chain ? 'selected' : null }); })
     );
-    chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(); render(); });
+    chainSelect.addEventListener('change', function () { state.chain = chainSelect.value; writeHash(true); render(); });
     var pre = el('button', { type: 'button', 'aria-pressed': state.tab === 'pre-token' ? 'true' : 'false', text: 'Pre-token', onclick: function () { state.tab = 'pre-token'; render(); } });
     var live = el('button', { type: 'button', 'aria-pressed': state.tab === 'live' ? 'true' : 'false', text: 'Live token', onclick: function () { state.tab = 'live'; render(); } });
     var compareBtn = el('button', { class: 'button', type: 'button', text: 'Compare (' + comparePicked.length + ')', onclick: function () { var panel = document.getElementById('compare-panel'); if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } });
@@ -477,7 +504,7 @@
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
         el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; writeHash(); render(); } })
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; writeHash(true); render(); } })
       ));
     }
     var max = list[0].implied_value_usd || 1;
@@ -564,20 +591,21 @@
   }
 
   // Three small charts, all computed live from DATA.rows: no hard-coded numbers, no chart library.
+  // HTML bars, not SVG: the text renders at its real 12px instead of being scaled down to ~8px
+  // inside a 560-wide viewBox squeezed into a ~350px column. Labels truncate with an ellipsis;
+  // the full name stays in title. it.barClass colours one bar (up/down on the diff board);
+  // it.cat marks a row the category chart can open.
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function barChart(title, items) {
     var max = 0;
     items.forEach(function (it) { if (it.value > max) max = it.value; });
-    var h = items.length * 26 + 8;
-    var s = '<svg viewBox="0 0 560 ' + h + '" role="img" aria-label="' + esc(title) + '">';
-    items.forEach(function (it, i) {
-      var y = 8 + i * 26;
-      var w = max > 0 ? Math.max(2, Math.round((it.value / max) * 330)) : 0;
-      s += '<text x="0" y="' + (y + 14) + '" class="chart-label">' + esc(it.label) + '</text>';
-      s += '<rect x="150" y="' + y + '" width="' + w + '" height="16" rx="3" class="chart-bar"/>';
-      s += '<text x="' + (156 + w) + '" y="' + (y + 14) + '" class="chart-value">' + esc(it.display) + '</text>';
-    });
-    return s + '</svg>';
+    var rows = items.map(function (it) {
+      var w = max > 0 ? Math.max(2, Math.round((it.value / max) * 100)) : 0;
+      var label = '<span class="hbar-label"' + (it.title ? ' title="' + esc(it.title) + '"' : '') + '>' + esc(it.label) + '</span>';
+      var fill = '<i class="hbar-fill' + (it.barClass ? ' ' + it.barClass : '') + '" style="width:' + w + '%"></i>';
+      return '<div class="hbar-row"' + (it.cat ? ' data-cat="' + esc(it.cat) + '"' : '') + '>' + label + '<span class="hbar-track">' + fill + '</span><span class="hbar-value">' + esc(it.display) + '</span></div>';
+    }).join('');
+    return '<div class="hbar" role="img" aria-label="' + esc(title) + '">' + rows + '</div>';
   }
   function chartsSection() {
     var chainCounts = {};
@@ -586,13 +614,13 @@
       .sort(function (a, b) { return b.value - a.value || (a.label < b.label ? -1 : 1); }).slice(0, 8);
     var catCounts = {};
     DATA.rows.forEach(function (r) { var c = r.category || 'Other'; catCounts[c] = (catCounts[c] || 0) + 1; });
-    var cats = Object.keys(catCounts).map(function (c) { return { label: c, value: catCounts[c], display: String(catCounts[c]) }; })
+    var cats = Object.keys(catCounts).map(function (c) { return { label: c, cat: c, value: catCounts[c], display: String(catCounts[c]) }; })
       .sort(function (a, b) { return b.value - a.value || (a.label < b.label ? -1 : 1); }).slice(0, 8);
     var tvl = DATA.rows.slice().sort(function (a, b) { return b.tvl_usd - a.tvl_usd; }).slice(0, 10)
       .map(function (r) { return { label: r.name, value: r.tvl_usd, display: fmtUsd(r.tvl_usd) }; });
     return el('section', { class: 'charts' },
       el('div', { class: 'chart panel' }, el('h3', { text: 'Protocols by chain (top 8)' }), el('div', { html: barChart('Protocols by chain', chains) })),
-      el('div', { class: 'chart panel cat-chart', onclick: function (e) { categoryChartClick(e, cats); } }, el('h3', { text: 'Protocols by category (top 8)' }), el('div', { html: barChart('Protocols by category', cats) })),
+      el('div', { class: 'chart panel cat-chart', onclick: function (e) { categoryChartClick(e); } }, el('h3', { text: 'Protocols by category (top 8)' }), el('div', { html: barChart('Protocols by category', cats) })),
       el('div', { class: 'chart panel' }, el('h3', { text: 'TVL leaders (top 10)' }), el('div', { html: barChart('TVL leaders', tvl) }))
     );
   }
@@ -660,10 +688,23 @@
   }
 
   function render() {
+    // N4: the search input is rebuilt on every render; if it had focus, put it back
+    // with the caret where it was, or typing one letter would lose the next.
+    var q = document.getElementById('q');
+    var qFocus = !!q && document.activeElement === q;
+    var qStart = qFocus ? q.selectionStart : 0;
+    var qEnd = qFocus ? q.selectionEnd : 0;
     app.textContent = '';
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
-    shell.appendChild(lede());
+    if (state.tab === 'pre-token') {
+      var hero = el('div', { class: 'hero' });
+      hero.appendChild(lede());
+      hero.appendChild(rankDiffSection());
+      shell.appendChild(hero);
+    } else {
+      shell.appendChild(lede());
+    }
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
     if (state.tab === 'pre-token') {
@@ -676,13 +717,29 @@
       shell.appendChild(moversSection());
     }
     app.appendChild(shell);
+    if (qFocus) {
+      var nq = document.getElementById('q');
+      if (nq) { nq.focus(); try { nq.setSelectionRange(qStart, qEnd); } catch (e) { /* the caret stays at the end */ } }
+    }
     app.setAttribute('aria-busy', 'false');
     if (!dialog.isConnected) app.appendChild(dialog);
     if (state.selected) openDetail(state.selected);
+    else if (dialog.open) dialog.close();
   }
 
   readHash();
   render();
+  // M2-1: back/forward and pasted hashes re-read the hash; replaceState/pushState never fire it, so no loop.
+  // M2-1: only scroll the board into view when the filter itself changed (q, category, chain).
+  window.addEventListener('hashchange', function () {
+    if (location.hash === '#board') return; // skip link: scroll only, keep the filters.
+    var prev = { q: state.q, category: state.category, chain: state.chain };
+    readHash(); render();
+    if (state.q !== prev.q || state.category !== prev.category || state.chain !== prev.chain) {
+      var t = document.querySelector('.table-wrap');
+      if (t) t.scrollIntoView();
+    }
+  });
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && dialog.open) dialog.close();
   });
