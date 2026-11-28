@@ -18,6 +18,19 @@
 //   chainMult  = 1 + 0.05 x min(max(chains - 1, 0), 4)    (one chain: 1.00, five or more: 1.20)
 //   implied    = max(1, round(base x growthMult x maturity x chainMult))
 //
+// Farm-first (M3) answers "who do I farm first", from the same snapshot figures, no name
+// special-cased. All three parts are 0-100, board-wide where stated:
+//
+//   capital    = $250 (TVL >= 5B), $150 (>= 1B), $100 (>= 100M), else $50
+//   value      = log10(implied) min-max normalised across the board x 100
+//   likelihood = mean of maturity (min(age,1095)/1095, age unknown: 365), growth
+//                ((clamp(change_7d,-60,120)+60)/180) and footprint (min(chains,5)/5)
+//   efficiency = log10(implied / capital) min-max normalised across the board x 100
+//   score      = round(0.5 x value + 0.3 x likelihood + 0.2 x efficiency), 0-100
+//   tier       = High (>= 70), Med (40-69), Low (< 40)
+//
+// Board rank still follows implied value; the dashboard sorts by farm-first by default.
+//
 // The constants are the house model's, stated in the dashboard and changeable in the model sandbox. No
 // protocol name is ever special-cased: the same function scores every row.
 
@@ -111,6 +124,9 @@ export interface BoardRow {
   };
   farm_steps: string[];
   risk_flags: string[];
+  farm_first_score: number;
+  farm_first_tier: 'High' | 'Med' | 'Low';
+  farm_first: { value: number; likelihood: number; efficiency: number };
 }
 
 /** The dashboard's compact view of one row, with farm plans generated in the page. */
@@ -131,6 +147,9 @@ export interface RadarRow {
   chain_multiplier: number;
   chain_count: number;
   risk_flags: string[];
+  farm_first_score: number;
+  farm_first_tier: 'High' | 'Med' | 'Low';
+  farm_first: { value: number; likelihood: number; efficiency: number };
 }
 
 /** A live-token protocol: it already trades, so the board shows the market's own value, not a model's. */
@@ -192,7 +211,7 @@ export function impliedValue(protocol: SnapshotProtocol, asOf: string, model: Mo
   const growthMult = 1 + (growthPct / 100) * model.growth_weight;
   const ageForModel = age ?? model.unknown_age_days;
   const maturityMult = model.maturity_floor + (Math.min(Math.max(ageForModel, 0), model.maturity_days) / model.maturity_days) * model.maturity_range;
-  const chainCount = protocol.chains.length;
+  const chainCount = new Set(protocol.chains).size;
   const chainMult = 1 + model.chain_step * Math.min(Math.max(chainCount - 1, 0), model.chain_cap);
   const base = protocol.tvl_usd * model.base_multiple;
   const implied = Math.max(1, Math.round(base * growthMult * maturityMult * chainMult));
@@ -247,7 +266,7 @@ export function riskFlags(row: SnapshotProtocol, floorUsd: number): string[] {
   const flags: string[] = [];
   if (row.change_7d === null) flags.push('增长未知');
   if (row.listed_at === null) flags.push('年龄未知');
-  if (row.chains.length <= 1) flags.push('单链');
+  if (new Set(row.chains).size <= 1) flags.push('单链');
   if (row.tvl_usd < floorUsd * 1.2) flags.push('近 floor 线');
   return flags;
 }
@@ -297,7 +316,31 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     return { p, implied, growthPct, growthMult, maturityMult, chainMult, chainCount, age };
   });
   scored.sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
-  return scored.map((s, i) => ({
+  // Farm-first: board-wide log min-max for value and efficiency, per-row likelihood.
+  // Inversion guard: a score that never moves a name is decoration, so value and
+  // efficiency are normalised on the board itself and likelihood is three signals,
+  // not one renamed TVL.
+  const norm = (xs: number[]): number[] => {
+    const lo = Math.min(...xs);
+    const hi = Math.max(...xs);
+    return xs.map((x) => (hi > lo ? ((x - lo) / (hi - lo)) * 100 : 50));
+  };
+  const logV = norm(scored.map((s) => Math.log10(s.implied)));
+  const logE = norm(scored.map((s) => Math.log10(s.implied / capitalFor(s.p))));
+  // Unknown growth maps to 33.3: the clamp is asymmetric (-60/+120), so 0 sits below the middle on purpose.
+  const likelihoodOf = (s: { p: SnapshotProtocol; age: number | null }): number => {
+    const maturity = (Math.min(s.age ?? model.unknown_age_days, model.maturity_days) / model.maturity_days) * 100;
+    const growth = ((Math.min(model.growth_cap, Math.max(model.growth_floor, s.p.change_7d ?? 0)) - model.growth_floor) / (model.growth_cap - model.growth_floor)) * 100;
+    const footprint = (Math.min(new Set(s.p.chains).size, 5) / 5) * 100;
+    return (maturity + growth + footprint) / 3;
+  };
+  return scored.map((s, i) => {
+    const value = logV[i]!;
+    const likelihood = likelihoodOf(s);
+    const efficiency = logE[i]!;
+    const score = Math.round(0.5 * value + 0.3 * likelihood + 0.2 * efficiency);
+    const tier = score >= 70 ? 'High' : score >= 40 ? 'Med' : 'Low';
+    return {
     rank: i + 1,
     slug: s.p.slug,
     name: s.p.name,
@@ -323,7 +366,11 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
     },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
     risk_flags: riskFlags(s.p, snapshot.floor_usd),
-  }));
+    farm_first_score: score,
+    farm_first_tier: tier,
+    farm_first: { value: Math.round(value), likelihood: Math.round(likelihood), efficiency: Math.round(efficiency) },
+    };
+  });
 }
 
 const round4 = (n: number): number => Math.round(n * 1e4) / 1e4;
@@ -481,6 +528,9 @@ export function radarRow(row: BoardRow): RadarRow {
     chain_multiplier: row.model.chain_multiplier,
     chain_count: row.model.chain_count,
     risk_flags: row.risk_flags,
+    farm_first_score: row.farm_first_score,
+    farm_first_tier: row.farm_first_tier,
+    farm_first: row.farm_first,
   };
 }
 

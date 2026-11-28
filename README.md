@@ -8,7 +8,7 @@ Built for the [token-radar-01 bounty](https://make.fun/bounty/token-radar-01) on
 
 ## What it is
 
-Token launch radar: reads a sealed DefiLlama snapshot, finds DeFi protocols with no token that are not wrapped/staked products of a traded one, and ranks them by implied launch value. The board covers 178 tokenless protocols, with a comparison view (pick 2–3 protocols side by side), a model sandbox (re-weight the model live), a momentum board, and risk flags.
+Token launch radar: reads a sealed DefiLlama snapshot, finds DeFi protocols with no token that are not wrapped/staked products of a traded one, and ranks them by implied launch value. The board covers 178 tokenless protocols, with a comparison view (pick 2–3 protocols side by side), a model sandbox (re-weight the model live), a momentum board, and risk flags. Default view sorts by a Farm-first score (0.5 value + 0.3 likelihood + 0.2 efficiency); rank stays by implied value.
 
 ## Run it
 

@@ -93,7 +93,10 @@ function qualitySummary(): string {
     return statSync(p).isFile() ? sum + statSync(p).size : sum;
   }, 0);
   const dossierBytes = statSync(join(out, 'dossier.json')).size;
-  return `token radar quality: ${board.length} rows, watchlist ${radar.watchlist_size}/${snapshot.watchlist.length}, model ${radar.model_version}, dashboard ${dashboardBytes} bytes, dossier ${dossierBytes} bytes, ${shots.length} screenshots, gaps: ${gaps.missingGrowth} growth unknown, ${gaps.missingAge} age unknown, ${gaps.singleChain} single chain, ${gaps.nearFloor} near floor`;
+  const dossierJson = JSON.parse(readFileSync(join(out, 'dossier.json'), 'utf8'));
+  const textBytes = Buffer.byteLength(dossierJson.text, 'utf8');
+  const textWarn = TEXT_MAX_BYTES - textBytes < 1024 ? ` WARNING: dossier text ${textBytes} bytes, within 1 KB of the ${TEXT_MAX_BYTES} cap` : '';
+  return `token radar quality: ${board.length} rows, watchlist ${radar.watchlist_size}/${snapshot.watchlist.length}, model ${radar.model_version}, dashboard ${dashboardBytes} bytes, dossier ${dossierBytes} bytes${textWarn}, ${shots.length} screenshots, gaps: ${gaps.missingGrowth} growth unknown, ${gaps.missingAge} age unknown, ${gaps.singleChain} single chain, ${gaps.nearFloor} near floor`;
 }
 
 process.stdout.write(
